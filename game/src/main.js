@@ -1,0 +1,32 @@
+import {Expedition} from './expedition.js';
+import {SpaceRenderer} from './render.js';
+import {sites,WIDTH,HEIGHT,distance} from './sector.js';
+import {toggleAudio} from './audio.js';
+const $=id=>document.getElementById(id);
+const keys=new Set();
+const expedition=new Expedition(showDiscovery,showEnding);
+const renderer=new SpaceRenderer($('space'),$('minimap'));
+let manualOpen=true,started=false,last=0,previousLog='';
+function showDiscovery(site){$('discoveryType').textContent=site.kind==='echo'?'ANCIENT ECHO / SIGNAL DECODED':'SIDE DISCOVERY / SURVEY COMPLETE';$('discoveryTitle').textContent=site.name;$('discoveryText').textContent=site.description;$('discoverySymbol').textContent=site.kind==='echo'?'✧':'❋';$('choices').replaceChildren();for(const [title,detail,effect] of site.choices){const button=document.createElement('button');button.append(document.createTextNode(title+' ↗'));const small=document.createElement('small');small.textContent=detail;button.append(small);button.onclick=()=>{expedition.choose(site,effect);$('discovery').hidden=true;keys.clear();};$('choices').append(button);}$('discovery').hidden=false;keys.clear();}
+function showEnding(won,reason){$('ending').hidden=false;$('endType').textContent=won?'EXPEDITION COMPLETE / THE LANTERN':'EXPEDITION LOST / THE QUIET REACH';$('endTitle').textContent=won?'A light carried home.':'The silence returns.';$('endText').textContent=won?'The Lantern receives three voices from a vanished age. Somewhere, a small garden opens beneath a new sky. Because you listened, they will be remembered.':reason||(expedition.hull<=0?'The ion wake tears through the hull. Your final signal becomes another whisper in the Reach.':'The star-road closes. The Lantern fades beyond reach. Your discoveries wait for another traveler.');$('endStats').textContent=`${expedition.echoes}/3 ECHOES   ·   ${expedition.score} SURVEY   ·   ${Math.max(0,Math.ceil(expedition.time))}s LEFT`;keys.clear();}
+function startOrResume(){if(!started){expedition.launch();started=true;}$('overlay').hidden=true;manualOpen=false;if(expedition.state==='paused')expedition.state='flight';last=performance.now();}
+$('launch').onclick=startOrResume;
+$('help').onclick=()=>{if(expedition.state==='discovery'||['won','lost'].includes(expedition.state))return;manualOpen=!manualOpen;$('overlay').hidden=!manualOpen;if(manualOpen&&started){expedition.state='paused';$('launch').innerHTML='RESUME EXPEDITION ↗';keys.clear();}else if(started)expedition.state='flight';};
+$('restart').onclick=()=>{expedition.reset();$('ending').hidden=true;$('discovery').hidden=true;previousLog='';started=true;expedition.launch();};
+$('sound').onclick=()=>{$('sound').textContent=toggleAudio()?'SOUND ON':'SOUND OFF';};
+function toggleChart(){if(expedition.state==='flight')expedition.chart=!expedition.chart;}
+$('mapButton').onclick=toggleChart;
+window.addEventListener('keydown',e=>{const k=e.key.length===1?e.key.toLowerCase():e.key;if([' ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(k))e.preventDefault();if(k==='m'&&!e.repeat)toggleChart();if(k==='Escape'&&expedition.chart)expedition.chart=false;keys.add(k);});
+window.addEventListener('keyup',e=>keys.delete(e.key.length===1?e.key.toLowerCase():e.key));
+window.addEventListener('blur',()=>keys.clear());
+$('space').onclick=e=>{if(expedition.state!=='flight')return;const r=$('space').getBoundingClientRect(),p=renderer.screenToWorld(e.clientX-r.left,e.clientY-r.top);let nearest=sites.reduce((a,b)=>distance(p,a)<distance(p,b)?a:b);if(distance(p,nearest)<nearest.r+150)expedition.setCourse(nearest);else expedition.notify('Select a world or use WASD for free flight');};
+$('minimap').onclick=e=>{const r=$('minimap').getBoundingClientRect(),p={x:(e.clientX-r.left)/r.width*WIDTH,y:(e.clientY-r.top)/r.height*HEIGHT};const site=sites.reduce((a,b)=>distance(p,a)<distance(p,b)?a:b);expedition.setCourse(site);};
+function updateTelemetry(){
+ $('fuel').textContent=`${Math.ceil(expedition.fuel)}%`;$('fuelBar').style.width=expedition.fuel+'%';$('hull').textContent=`${Math.max(0,Math.ceil(expedition.hull))}%`;$('hullBar').style.width=expedition.hull+'%';const seconds=Math.max(0,Math.ceil(expedition.time));$('time').textContent=`${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;$('score').textContent=String(expedition.score).padStart(4,'0');$('echoes').textContent=Array.from({length:3},(_,i)=>i<expedition.echoes?'◆':'◇').join(' ');$('found').textContent=`${expedition.visited.size} / 5`;$('status').textContent=expedition.target?'AUTO':expedition.thrust?'THRUST':Math.hypot(expedition.ship.vx,expedition.ship.vy)>10?'DRIFT':'ORBIT';
+ const near=expedition.near;$('location').textContent=expedition.chart?'The Quiet Reach':near?.name||'Between the worlds';$('coordinates').textContent=`${Math.round(expedition.ship.x)} : ${Math.round(expedition.ship.y)} / ${Math.round(Math.hypot(expedition.ship.vx,expedition.ship.vy))} KM/S`;$('toast').textContent=expedition.messageTime>0?expedition.message:'';
+ $('scanPrompt').textContent=expedition.state==='flight'&&near?(near.kind==='home'?(expedition.echoes===3?'HOLD E · DOCK & DELIVER THE ECHOES':'HOME · Recover three echoes before returning'):expedition.visited.has(near.id)?'✓ DISCOVERY ARCHIVED':Math.hypot(expedition.ship.vx,expedition.ship.vy)>70?'SPACE · BRAKE TO SCAN':`HOLD E · SCAN ${near.name.toUpperCase()}${expedition.scan>0?' / '+Math.floor(expedition.scan/3.1*100)+'%':''}`):'';
+ $('chartLabel').hidden=!expedition.chart;$('viewLabel').hidden=expedition.chart;$('course').textContent=expedition.target?'AUTOPILOT → '+expedition.target.site.name.toUpperCase():expedition.echoes===3?'THREE ECHOES ABOARD · RETURN TO THE LANTERN':'CLICK A PLANET OR THE CHART TO SET COURSE';
+ const log=JSON.stringify(expedition.log);if(log!==previousLog){$('log').replaceChildren();for(const entry of expedition.log){const p=document.createElement('p'),strong=document.createElement('strong');strong.textContent=entry.name;p.append(strong,document.createElement('br'),document.createTextNode(entry.text));$('log').append(p);}previousLog=log;}
+ $('upgrade').lastElementChild.textContent=[...expedition.upgrades].map(u=>({scanner:'RESONANCE ARRAY',shield:'ION SHIELD',drive:'SAIL DRIVE'}[u])).join(' / ')||'STANDARD ARRAY';
+}
+function frame(now){const dt=Math.min((now-last)/1000,.04);last=now;expedition.update(dt,keys);renderer.draw(expedition,now);updateTelemetry();requestAnimationFrame(frame);}requestAnimationFrame(frame);
